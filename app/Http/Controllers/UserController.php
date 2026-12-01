@@ -8,10 +8,10 @@ use App\Models\UserRelation;
 use App\Models\Post;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Validator;
 use Intervention\Image\ImageManager;
 use Intervention\Image\Drivers\Gd\Driver;
-
-use function Laravel\Prompts\info;
 
 class UserController extends Controller
 {
@@ -28,60 +28,112 @@ class UserController extends Controller
     {
         $log = ['message' => ''];
 
-        $name            = $request->input('name');
-        $email           = $request->input('email');
+        $email           = strtolower((string) $request->input('email'));
+        $emailConfirm    = strtolower((string) $request->input('email_confirm'));
         $birthdate       = $request->input('birthdate');
-        $city            = $request->input('city');
-        $work            = $request->input('work');
         $password        = $request->input('password');
+        $newPassword     = $request->input('new_password');
         $passwordConfirm = $request->input('password_confirm');
-
+        
         $user = $this->loggedUser;
 
-        if ($name) {
-            $user->name = $name;
+        if ($email || $emailConfirm) {
+            if(!$password || !$email || !$emailConfirm) {
+                $log['message'] = 'Fill all fields.';
+                return $log;
+            }
+            if(!Hash::check($password, $user->password)) {
+                $log['message'] = 'Incorrect password.';
+                return $log;
+            }
+            if($email !== $emailConfirm) {
+                $log['message'] = 'Emails do not match.';
+                return $log;
+            }
+            if($email === $user->email) {
+                $log['message'] = 'New email must be different from the current one.';
+                return $log;
+            }
+        
+            $validator = Validator::make(
+                ['email' => $email],
+                ['email' => ['email:rfc,dns', 'regex:/\.[a-z]{2,}$/i']]
+            );
+
+            if($validator->fails()) {
+                $log['message'] = 'Invalid Email.';
+                return $log;
+            }
+
+            $emailExist = User::where('email', $email)->count();
+
+            if($emailExist > 0) {
+                $log['message'] = 'Email already in use.';
+                return $log;
+            }
+
+            $user->email = $email;
         }
 
-        if ($email) {
-            if ($email != $user->email) {
-                $emailExist = User::where('email', $email)->count();
-                if ($emailExist === 0) {
-                    $user->email = $email;
-                } else {
-                    $log['message'] = 'Email already exist';
+        $limit = ['name' => 80, 'city' => 60, 'work' => 60];
+
+        foreach ($limit as $field => $max) {
+            if($request->filled($field)) {
+                if(mb_strlen($request->input($field)) > $max) {
+                    $log['message'] = "Field {$field} accepts max {$max} characters.";
                     return $log;
                 }
+
+                $user->$field = $request->input($field);
             }
         }
 
         if ($birthdate) {
-            $format = 'Y-m-d';
-            $date   = date_create_from_format($format, $birthdate);
+            $date   = date_create_from_format('!Y-m-d', $birthdate);
 
-            if ($date === false || $date->format($format) !== $birthdate) {
-                $log['message'] = 'Invalid birthdate';
+            if($date === false || $date->format('Y-m-d') !== $birthdate) {
+                $log['message'] = 'Invalid birthdate.';
+                return $log;
+            }
+
+            $today          = new DateTime('today');
+            $minimumAllowed = new DateTime('1900-01-01');
+
+            if($date > $today || $date < $minimumAllowed) {
+                $log['message'] = 'Birthdate must be between 1900 and today.';
                 return $log;
             }
 
             $user->birthdate = $birthdate;
         }
 
-        if ($city) {
-            $user->city = $city;
-        }
-
-        if ($work) {
-            $user->work = $work;
-        }
-
-        if ($password && $passwordConfirm) {
-            if ($password === $passwordConfirm) {
-                $hash = password_hash($password, PASSWORD_DEFAULT);
-                $user->password = $hash;
-            } else {
-                $log['message'] = 'Password does not match';
+        if ($newPassword || $passwordConfirm) {
+            if(!$password || !$newPassword || !$passwordConfirm) {
+                $log['message'] = 'Fill all fields.';
                 return $log;
             }
+            if(!Hash::check($password, $user->password)) {
+                $log['message'] = 'Current password incorrect.';
+                return $log;
+            }
+            if($newPassword !== $passwordConfirm) {
+                $log['message'] = 'Passwords do not match.';
+                return $log;
+            }
+            if(preg_match('/[\p{So}\x{10000}-\x{10FFFF}]/u', $newPassword)) {
+                $log['message'] = 'Password cannot contain emojis.';
+                return $log;
+            }
+            if(mb_strlen($newPassword) < 8 || mb_strlen($newPassword) > 30) {
+                $log['message'] = 'Password cannot be smaller than 8 or bigger than 30 characters.';
+                return $log;
+            }
+            if(Hash::check($newPassword, $user->password)) {
+                $log['message'] = 'New password cannot be the current one.';
+                return $log;
+            }
+
+            $user->password = Hash::make($newPassword);
         }
 
         $user->save();
@@ -97,31 +149,29 @@ class UserController extends Controller
 
         $image = $request->file('avatar');
 
-        if ($image) {
-            if (in_array($image->getClientMimeType(), $allowedTypes)) {
-                $fileName = md5(time() . rand(0, 9999)) . '.jpg';
-
-                $destinationPath = public_path('/media/avatar');
-
-                $manager = ImageManager::usingDriver(Driver::class);
-                $img = $manager->decode($image->path())
-                    ->cover(200, 200)
-                    ->save($destinationPath . '/' . $fileName);
-
-                $user = $this->loggedUser;
-                $user->avatar = $fileName;
-                $user->save();
-
-                $log['url'] = url('/media/avatar/' . $fileName);
-
-            } else {
-                $log = ['message' => 'File type not supported'];
-                return $log;
-            }
-        } else {
-            $log = ['message' => 'No file sent'];
+        if (!$image) {
+            $log['message'] = 'No file sent.';
             return $log;
         }
+        if (!in_array($image->getClientMimeType(), $allowedTypes)) {
+            $log['message'] = 'File type not supported.';
+            return $log;
+        }
+
+        $fileName = md5(time() . rand(0, 9999)) . '.jpg';
+
+        $destinationPath = public_path('/media/avatar');
+
+        $manager = ImageManager::usingDriver(Driver::class);
+        $img = $manager->decode($image->path())
+                ->cover(200, 200)
+                ->save($destinationPath . '/' . $fileName);
+
+        $user = $this->loggedUser;
+        $user->avatar = $fileName;
+        $user->save();
+
+        $log['url'] = url('/media/avatar/' . $fileName);
 
         return $log;
     }
