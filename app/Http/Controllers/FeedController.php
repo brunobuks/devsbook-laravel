@@ -58,9 +58,9 @@ class FeedController extends Controller
                     $destinationPath = public_path('/media/uploads');
 
                     $manager = ImageManager::usingDriver(Driver::class);
-                    $img     = $manager->decode($photo->path())
-                                        ->scale(800)
-                                        ->save($destinationPath . '/' . $fileName);
+                    $manager->decode($photo->path())
+                            ->scale(800)
+                            ->save($destinationPath . '/' . $fileName);
                         
                     $body = $fileName;
                 break;

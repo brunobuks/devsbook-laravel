@@ -8,10 +8,12 @@ use App\Models\UserRelation;
 use App\Models\Post;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Validator;
 use Intervention\Image\ImageManager;
 use Intervention\Image\Drivers\Gd\Driver;
+use Throwable;
 
 class UserController extends Controller
 {
@@ -89,7 +91,7 @@ class UserController extends Controller
         }
 
         if ($birthdate) {
-            $date   = date_create_from_format('!Y-m-d', $birthdate);
+            $date = date_create_from_format('!Y-m-d', $birthdate);
 
             if($date === false || $date->format('Y-m-d') !== $birthdate) {
                 $log['message'] = 'Invalid birthdate.';
@@ -162,10 +164,19 @@ class UserController extends Controller
 
         $destinationPath = public_path('/media/avatar');
 
-        $manager = ImageManager::usingDriver(Driver::class);
-        $img = $manager->decode($image->path())
-                ->cover(200, 200)
-                ->save($destinationPath . '/' . $fileName);
+        try {
+            $manager = ImageManager::usingDriver(Driver::class);
+            $manager->decode($image->path())
+                    ->cover(200, 200)
+                    ->save($destinationPath . '/' . $fileName);
+        } catch(Throwable $e) {
+            Log::error('Fail to save/upload avatar.', [
+                'error' => $e->getMessage(),
+                'id_user' => $this->loggedUser->id
+            ]);
+
+            return ['message' => 'Fail to save avatar image.'];
+        }
 
         $user = $this->loggedUser;
         $user->avatar = $fileName;
