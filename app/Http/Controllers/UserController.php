@@ -148,15 +148,19 @@ class UserController extends Controller
         $log = ['message' => ''];
 
         $allowedTypes = ['image/jpg', 'image/jpeg', 'image/png'];
+        $image        = $request->file('avatar');
+        $byteLimit    = 2 * 1024 * 1024;
 
-        $image = $request->file('avatar');
-
-        if (!$image) {
+        if(!$image) {
             $log['message'] = 'No file sent.';
             return $log;
         }
-        if (!in_array($image->getClientMimeType(), $allowedTypes)) {
+        if(!in_array($image->getClientMimeType(), $allowedTypes)) {
             $log['message'] = 'File type not supported.';
+            return $log;
+        }
+        if($image->getSize() > $byteLimit) {
+            $log['message'] = 'File max size is 2MB.';
             return $log;
         }
 
@@ -171,7 +175,7 @@ class UserController extends Controller
                     ->save($destinationPath . '/' . $fileName);
         } catch(Throwable $e) {
             Log::error('Fail to save/upload avatar.', [
-                'error' => $e->getMessage(),
+                'error'   => $e->getMessage(),
                 'id_user' => $this->loggedUser->id
             ]);
 
